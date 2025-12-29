@@ -12,9 +12,10 @@ from src.services.DashboardService import DashboardService
 from src.services.FuzzyColumnMapper import FuzzyColumnMapper
 from src.services.CacheService import SQLiteCacheService
 from src.services.ReportExporterService import ReportExporterService
-from src.services.EmbeddingService import EmbeddingService
-from src.services.AssuntoClassifierService import AssuntoClassifierService
-from src.services.SubAssuntoClassifierService import SubAssuntoClassifierService
+# Lazy imports para evitar erro de DLL do torch
+# from src.services.EmbeddingService import EmbeddingService
+# from src.services.AssuntoClassifierService import AssuntoClassifierService
+# from src.services.SubAssuntoClassifierService import SubAssuntoClassifierService
 import plotly.io as pio
 import io
 
@@ -40,11 +41,22 @@ def auto_classify_data(df):
     df_result = df.copy()
     text_builder = TextBuilderService()
 
+    # Tentar importar os serviços de classificação (podem falhar se torch tiver problema)
+    try:
+        from src.services.EmbeddingService import EmbeddingService
+        from src.services.AssuntoClassifierService import AssuntoClassifierService
+        from src.services.SubAssuntoClassifierService import SubAssuntoClassifierService
+        classification_available = True
+    except Exception as e:
+        st.warning(f"⚠️ Classificação automática desabilitada (erro ao carregar dependências): {str(e)}")
+        classification_available = False
+        return df_result
+
     # Verificar se precisa classificar categorias
     if 'DS_ASSUNTO' in df_result.columns:
         num_categorias_nao_class = df_result['DS_ASSUNTO'].apply(text_builder.needs_classification).sum()
 
-        if num_categorias_nao_class > 0:
+        if num_categorias_nao_class > 0 and classification_available:
             try:
                 with st.spinner(f"🤖 Classificando {num_categorias_nao_class} categorias automaticamente..."):
                     embedding_service = EmbeddingService(
@@ -64,14 +76,15 @@ def auto_classify_data(df):
 
     # Verificar se precisa classificar subcategorias
     if 'SUB_ASSUNTO' in df_result.columns:
+        sub_assunto_str = df_result['SUB_ASSUNTO'].astype(str).fillna('')
         mask_needs_sub = (
             df_result['SUB_ASSUNTO'].isna() |
-            (df_result['SUB_ASSUNTO'].str.strip() == '') |
-            df_result['SUB_ASSUNTO'].str.upper().str.contains('OUTRO', na=False)
+            (sub_assunto_str.str.strip() == '') |
+            sub_assunto_str.str.upper().str.contains('OUTRO', na=False)
         )
         num_subcategorias_nao_class = mask_needs_sub.sum()
 
-        if num_subcategorias_nao_class > 0:
+        if num_subcategorias_nao_class > 0 and classification_available:
             try:
                 with st.spinner(f"🤖 Classificando {num_subcategorias_nao_class} subcategorias automaticamente..."):
                     embedding_service_sub = EmbeddingService(
@@ -473,19 +486,21 @@ def main():
                     text_builder = TextBuilderService()
                     num_categorias_nao_class = df['DS_ASSUNTO'].apply(text_builder.needs_classification).sum()
 
-                    vazios_ds_assunto = (df['DS_ASSUNTO'].isna() | (df['DS_ASSUNTO'].str.strip() == '')).sum()
+                    ds_assunto_str = df['DS_ASSUNTO'].astype(str).fillna('')
+                    vazios_ds_assunto = (df['DS_ASSUNTO'].isna() | (ds_assunto_str.str.strip() == '')).sum()
                 else:
                     vazios_ds_assunto = 0
 
                 if 'SUB_ASSUNTO' in df.columns:
+                    sub_assunto_str = df['SUB_ASSUNTO'].astype(str).fillna('')
                     mask_needs_sub = (
                         df['SUB_ASSUNTO'].isna() |
-                        (df['SUB_ASSUNTO'].str.strip() == '') |
-                        df['SUB_ASSUNTO'].str.upper().str.contains('OUTRO', na=False)
+                        (sub_assunto_str.str.strip() == '') |
+                        sub_assunto_str.str.upper().str.contains('OUTRO', na=False)
                     )
                     num_subcategorias_nao_class = mask_needs_sub.sum()
 
-                    vazios_sub_assunto = (df['SUB_ASSUNTO'].isna() | (df['SUB_ASSUNTO'].str.strip() == '')).sum()
+                    vazios_sub_assunto = (df['SUB_ASSUNTO'].isna() | (sub_assunto_str.str.strip() == '')).sum()
                 else:
                     vazios_sub_assunto = 0
 
@@ -572,7 +587,8 @@ def main():
             print(f"[DEBUG EXPORT] Colunas no DataFrame: {list(filtered_df.columns)}")
 
             if 'SUB_ASSUNTO' in filtered_df.columns:
-                outros_count = filtered_df['SUB_ASSUNTO'].str.upper().str.contains('OUTRO', na=False).sum()
+                sub_assunto_str = filtered_df['SUB_ASSUNTO'].astype(str).fillna('')
+                outros_count = sub_assunto_str.str.upper().str.contains('OUTRO', na=False).sum()
                 print(f"[DEBUG EXPORT] Registros com 'OUTRO' no SUB_ASSUNTO: {outros_count}")
                 print(f"[DEBUG EXPORT] Top 10 SUB_ASSUNTO:")
                 print(filtered_df['SUB_ASSUNTO'].value_counts().head(10))
